@@ -361,6 +361,23 @@ body:not(.viewer) .stream-grid.smart-layout .tile:first-child {
   grid-row: auto;
 }
 
+.tab-connect {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px;
+}
+
+.tab-connect span {
+  width: 100%;
+  text-align: center;
+}
+
+.frame-wrap video,
 .frame-wrap iframe {
   position: absolute;
   inset: 0;
