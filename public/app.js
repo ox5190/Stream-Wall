@@ -279,6 +279,70 @@ async function createStream(raw, selectedPlatform) {
   }
 }
 
+const tabCaptures = new Map();
+
+function stopCapture(id) {
+  const capture = tabCaptures.get(id);
+  tabCaptures.delete(id);
+  capture?.getTracks().forEach(track => track.stop());
+}
+
+function showChzzkTab(stream, wrap) {
+  const id = stream.localId;
+  const capture = tabCaptures.get(id);
+  if (capture) {
+    const video = document.createElement('video');
+    video.controls = video.autoplay = video.playsInline = true;
+    video.muted = stream.muted;
+    video.srcObject = capture;
+    wrap.replaceChildren(video);
+    return;
+  }
+
+  const panel = document.createElement('div');
+  panel.className = 'tab-connect';
+  const open = document.createElement('button');
+  open.textContent = '1. 방송 탭 열기';
+  open.onclick = () => window.open(buildOriginalUrl(stream), '_blank', 'noopener,noreferrer');
+  const connect = document.createElement('button');
+  connect.textContent = '2. 방송 탭 연결';
+  const hint = document.createElement('span');
+  hint.textContent = '방송을 연 뒤 여기로 돌아와 해당 탭을 선택하세요.';
+  if (!navigator.mediaDevices?.getDisplayMedia) {
+    connect.disabled = true;
+    hint.textContent = '탭 연결은 PC용 Chrome 또는 Edge에서 이용하세요.';
+  }
+  connect.onclick = async () => {
+    connect.disabled = true;
+    try {
+      const media = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'browser' }, audio: { suppressLocalAudioPlayback: true },
+        selfBrowserSurface: 'exclude', monitorTypeSurfaces: 'exclude'
+      });
+      const track = media.getVideoTracks()[0];
+      if (!panel.isConnected || track?.getSettings().displaySurface !== 'browser') {
+        media.getTracks().forEach(item => item.stop());
+        hint.textContent = '화면이나 창 대신 방송이 열린 브라우저 탭을 선택하세요.';
+        return;
+      }
+      tabCaptures.set(id, media);
+      track.addEventListener('ended', () => {
+        if (tabCaptures.get(id) !== media) return;
+        stopCapture(id);
+        const current = grid.querySelector(`[data-id="${CSS.escape(id)}"] .frame-wrap`);
+        if (current) showChzzkTab(stream, current);
+      }, { once: true });
+      showChzzkTab(stream, wrap);
+    } catch {
+      hint.textContent = '탭이 연결되지 않았어요. 방송 탭을 다시 선택하세요.';
+    } finally {
+      connect.disabled = false;
+    }
+  };
+  panel.append(open, connect, hint);
+  wrap.replaceChildren(panel);
+}
+
 function reloadFrames() {
   for (const tile of grid.querySelectorAll('.tile')) {
     const stream = state.streams.find((item) => item.localId === tile.dataset.id);
@@ -348,6 +412,9 @@ function exitViewer() {
 }
 
 function render() {
+  for (const id of tabCaptures.keys()) {
+    if (!state.streams.some(stream => stream.localId === id && stream.type === 'chzzk')) stopCapture(id);
+  }
   grid.innerHTML = '';
   applyGridLayout();
 
@@ -470,7 +537,7 @@ function createTile(stream) {
   reload.textContent = 'R';
   reload.addEventListener('click', () => {
     const iframe = tile.querySelector('iframe');
-    iframe.src = buildFrame(stream);
+    if (iframe) iframe.src = buildFrame(stream);
   });
 
   const toggleMute = document.createElement('button');
@@ -479,6 +546,8 @@ function createTile(stream) {
   toggleMute.textContent = stream.muted ? 'M' : 'A';
   toggleMute.addEventListener('click', () => {
     stream.muted = !stream.muted;
+    const video = tile.querySelector('video');
+    if (video) video.muted = stream.muted;
     toggleMute.title = stream.muted ? '다음 로드부터 소리 켜기' : '다음 로드부터 음소거';
     toggleMute.textContent = stream.muted ? 'M' : 'A';
     persist();
@@ -498,6 +567,7 @@ function createTile(stream) {
   remove.textContent = 'X';
   remove.addEventListener('click', () => {
     state.streams = state.streams.filter((item) => item.localId !== stream.localId);
+    stopCapture(stream.localId);
     tile.remove();
     if (state.streams.length === 0) render();
     else applyGridLayout();
@@ -509,6 +579,18 @@ function createTile(stream) {
 
   const wrap = document.createElement('div');
   wrap.className = 'frame-wrap';
+
+  if (stream.type === 'chzzk') {
+    reload.textContent = '해제';
+    reload.title = '방송 탭 연결 해제';
+    reload.onclick = () => {
+      stopCapture(stream.localId);
+      showChzzkTab(stream, wrap);
+    };
+    showChzzkTab(stream, wrap);
+    tile.append(header, wrap);
+    return tile;
+  }
 
   const iframe = document.createElement('iframe');
   iframe.src = buildFrame(stream);
@@ -574,6 +656,7 @@ function parkStream(localId, tile) {
 
   const [stream] = state.streams.splice(index, 1);
   state.parked.push(stream);
+  stopCapture(localId);
   tile.remove();
   if (state.streams.length === 0) render();
   else applyGridLayout();
